@@ -3,6 +3,11 @@
     <out>/raw/      the exports as they arrived
     <out>/masked/   one JSON file per conversation, without names, phones or addresses
 
+Usually the restaurant exports its chats with customers, and the one sender in every chat
+is the restaurant. A customer can also export their own chats with several restaurants:
+then the customer is named, everyone else in each chat is the restaurant, and the
+restaurant's side names the transcript, since the customer is the same in all of them.
+
 Exports of the same chat (a snapshot today, another next week) land in the same transcript.
 They are joined in order and nothing is ever dropped: a message present in both appears
 once, and one that differs between them (deleted or edited meanwhile) is kept both ways.
@@ -54,7 +59,7 @@ class Line(FrozenModel):
 class Transcript(FrozenModel):
     source: Literal["whatsapp"] = "whatsapp"
     chat_id: str
-    """A hash of who the customers are: the same chat imported twice gets the same id."""
+    """A hash of who the chat is with: the same chat imported twice gets the same id."""
     lines: tuple[Line, ...]
 
 
@@ -72,11 +77,19 @@ class Imported:
     kinds: tuple[tuple[str, int], ...] = ()
 
 
-def mask(chat: ParsedChat, restaurant: Iterable[str], salt: str, export: str = "") -> Transcript:
+def mask(
+    chat: ParsedChat,
+    restaurant: Iterable[str],
+    salt: str,
+    export: str = "",
+    *,
+    by_customer: bool = False,
+) -> Transcript:
     """Replace who wrote with a role, and what identifies a customer with a placeholder.
 
     The restaurant's own name stays in the text: it is often a word of the menu.
-    `export` names the chat when no customer wrote in it.
+    The chat is named by its customers, or by its restaurant side when a customer exported
+    it (`by_customer`); `export` names it when that side never wrote.
     """
     staff = set(restaurant)
     customers = sorted(chat.senders - staff)
@@ -95,7 +108,8 @@ def mask(chat: ParsedChat, restaurant: Iterable[str], salt: str, export: str = "
     lines = tuple(
         Line(at=m.at, role=roles[m.sender], kind=m.kind, text=clean(m.text)) for m in chat.messages
     )
-    identity = "|".join(customers) or export
+    side = sorted(staff & chat.senders) if by_customer else customers
+    identity = "|".join(side) or export
     return Transcript(chat_id=hash_customer(identity, salt), lines=lines)
 
 
@@ -132,12 +146,20 @@ def import_exports(
     *,
     salt: str,
     restaurant: Iterable[str] = (),
+    customer: Iterable[str] = (),
     month_first: bool = False,
 ) -> list[Imported]:
-    """Store each export under `out/raw` and write its masked transcript to `out/masked`."""
+    """Store each export under `out/raw` and write its masked transcript to `out/masked`.
+
+    Name the `customer` when a customer exported their own chats with restaurants.
+    """
+    restaurant, customer = set(restaurant), set(customer)
+    if restaurant and customer:
+        raise ChatImportError("name the --customer or --restaurant, not both")
     exports = find_exports(paths)
     chats = [(path, parse(read_export(path), month_first=month_first)) for path in exports]
-    staff = set(restaurant) or _in_every_chat([chat for _, chat in chats if chat.messages])
+    if not customer:
+        restaurant = restaurant or _in_every_chat([chat for _, chat in chats if chat.messages])
     raw, masked = out / "raw", out / "masked"
     raw.mkdir(parents=True, exist_ok=True)
     masked.mkdir(parents=True, exist_ok=True)
@@ -147,7 +169,8 @@ def import_exports(
         if not chat.messages:
             results.append(Imported(path, None, stray_lines=chat.stray_lines))
             continue
-        transcript = mask(chat, staff, salt, export=path.name)
+        staff = chat.senders - customer if customer else restaurant
+        transcript = mask(chat, staff, salt, export=path.name, by_customer=bool(customer))
         target = masked / f"{transcript.chat_id}.json"
         known: tuple[Line, ...] = ()
         if target.exists():

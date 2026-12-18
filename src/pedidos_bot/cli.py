@@ -75,6 +75,13 @@ def build_parser() -> argparse.ArgumentParser:
         help="the restaurant's name as it appears in the chats (repeatable)",
     )
     chats_import.add_argument(
+        "--customer",
+        action="append",
+        default=[],
+        help="the customer's name, when a customer exported their chats with restaurants "
+        "(repeatable)",
+    )
+    chats_import.add_argument(
         "--month-first", action="store_true", help="dates are month/day, not day/month"
     )
 
@@ -151,7 +158,12 @@ def _chats_import(args: argparse.Namespace) -> int:
         return 1
     try:
         results = import_exports(
-            args.paths, out, salt=salt, restaurant=args.restaurant, month_first=args.month_first
+            args.paths,
+            out,
+            salt=salt,
+            restaurant=args.restaurant,
+            customer=args.customer,
+            month_first=args.month_first,
         )
     except ChatImportError as exc:
         print(exc, file=sys.stderr)
