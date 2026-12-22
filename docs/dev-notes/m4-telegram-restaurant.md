@@ -1,6 +1,8 @@
 # M4 — Telegram, the restaurant side, shadow mode
 
-Work in progress: phase A (customers on Telegram) and the first half of phase B (staff notification and shadow mode) are done. The human relay (#20) is next.
+Dates: 2026-11-13 to 2026-11-26 · PRs #48, #49, #50, #51, #52/#53, #54 · Issues #18, #19, #20, #21, #42
+
+Customers order on Telegram (phase A), the staff chat gets each order and approves or rejects it (shadow mode, phase B1), and a customer who asks for a person talks to the cashier through the bot (the relay, phase B2). Three manual runs against the real Bot API shaped most of the fixes below.
 
 ## How the pieces fit
 
@@ -19,7 +21,7 @@ Work in progress: phase A (customers on Telegram) and the first half of phase B 
 
 ## Manual demo (shadow mode)
 
-Not yet run against the real Bot API: these are the steps.
+First run against the real Bot API on 2026-11-17 (below). These are the steps.
 
 1. Create a bot with BotFather and put its token in `.env` as `TELEGRAM_BOT_TOKEN`.
 2. Create a Telegram group, add the bot, and put the group's id (a negative number) in `.env` as `BURGER_DEMO_STAFF_CHAT_ID`. The staff chat must not be the chat you order from.
@@ -84,6 +86,28 @@ Everything above is deterministic. These cases came up in the manual runs and ne
 - **Frustration:** offering a person when the customer is annoyed, not only after two misunderstandings.
 - **Voice notes:** they need speech-to-text before any of the above.
 - **Paraphrasing** the templates, which still sound robotic (#45).
+
+## Problems
+
+- **Two PRs merged into dead branches.** #52 targeted `m4-restaurant`, #57 targeted `m4-handoff-relay`; both branches had already been merged, so the work never reached `main`. #53 and #58 brought it over. PRs now always target `main`.
+- **Older code against newer conversations.** Restarting the bot on an older checkout made every turn of chats saved by newer code fail: conversation state forbids unknown fields. Twice this looked like "every turn fails". Make sure the checkout is on the branch being tested before restarting.
+
+## Real metrics
+
+- 891 tests by default plus 31 against PostgreSQL (M3 closed with 526 + 19).
+- Three manual runs on Telegram, each turned into e2e tests (`tests/e2e/test_first_run.py`).
+- In the second run shadow mode did its job: an order that reached the staff chat at $140.000 instead of $36.000 was rejected by the cashier before it counted.
+- Mutation testing after the phase: 89.8 % (`docs/dev-notes/mutation-testing.md`), with some baseline numbers likely overstated.
+
+## Known limitations
+
+Found when checking M0–M4 against their issues:
+
+- **Media doesn't reach the staff chat** (#20 asks for it). Voice notes, photos and documents show only as "[nota de voz]", "[foto]"… The Telegram `file_id` is already in `InboundMessage.media_ref`; forwarding needs `copyMessage`. Payment screenshots can't be checked by the cashier until then.
+- **Who decided is not recorded,** and the ✓/✗ buttons stay on the message after a decision.
+- **No `handoffs` table.** The handoff lives in the conversation's `jsonb` state, so there is no history of handoffs to measure. `turns`, `order_items` and `llm_calls` don't exist either (see M3).
+- **`EXPIRED` is still unused** (M3): expiry is checked on the next message.
+- **The NLU is still the rule-based fake.** What only a model can do is listed above, for M5.
 
 ## Logs
 
