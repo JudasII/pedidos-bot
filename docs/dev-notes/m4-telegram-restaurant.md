@@ -103,10 +103,10 @@ Everything above is deterministic. These cases came up in the manual runs and ne
 
 Found when checking M0–M4 against their issues:
 
-- **Media doesn't reach the staff chat** (#20 asks for it). Voice notes, photos and documents show only as "[nota de voz]", "[foto]"… The Telegram `file_id` is already in `InboundMessage.media_ref`; forwarding needs `copyMessage`. Payment screenshots can't be checked by the cashier until then.
-- **Who decided is not recorded,** and the ✓/✗ buttons stay on the message after a decision.
-- **No `handoffs` table.** The handoff lives in the conversation's `jsonb` state, so there is no history of handoffs to measure. `turns`, `order_items` and `llm_calls` don't exist either (see M3).
-- **`EXPIRED` is still unused** (M3): expiry is checked on the next message.
+- **Media doesn't reach the staff chat** (#20 asks for it). Voice notes, photos and documents show only as "[nota de voz]", "[foto]"… The Telegram `file_id` is already in `InboundMessage.media_ref`; forwarding needs `copyMessage`. Payment screenshots can't be checked by the cashier until then (#61).
+- **Who decided is not recorded,** and the ✓/✗ buttons stay on the message after a decision (#62).
+- **No `handoffs` table.** The handoff lives in the conversation's `jsonb` state, so there is no history of handoffs to measure. `turns`, `order_items` and `llm_calls` don't exist either (see M3). #63.
+- **`EXPIRED` is still unused** (M3): expiry is checked on the next message (#64).
 - **The NLU is still the rule-based fake.** What only a model can do is listed above, for M5.
 
 ## Logs
