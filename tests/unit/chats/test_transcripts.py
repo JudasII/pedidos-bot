@@ -323,3 +323,69 @@ def test_the_reasons_are_spelled_out_exactly(tmp_path: Path) -> None:
     with pytest.raises(ChatImportError) as shared:
         import_exports([tmp_path / "una.txt", tmp_path / "otra.txt"], tmp_path / "out", salt=SALT)
     assert "(Ana Prueba, Local Demo all write in every chat)" in str(shared.value)
+
+
+# The other side: a customer exports their own chats with several restaurants.
+PIZZA = """\
+[2/14/26, 7:10:05 PM] Pizzería Demo: Hola! Ya te enviamos el menú
+[2/14/26, 7:11:40 PM] Tú: una mediana hawaiana porfa, a la cra 7 # 45-10
+[2/14/26, 7:12:02 PM] Pizzería Demo: Listo, son $32.000 con domicilio
+"""
+WINGS = """\
+[3/2/26, 8:01:00 PM] Tú: buenas, 12 alitas bbq
+[3/2/26, 8:02:30 PM] +57 300 555 0101: Con gusto, ¿efectivo o transferencia?
+"""
+
+
+def _customer_exports(folder: Path) -> Path:
+    for name, text in (("pizzeria", PIZZA), ("alitas", WINGS)):
+        (folder / name).mkdir(parents=True)
+        (folder / name / "chat.txt").write_text(text, encoding="utf-8")
+    return folder
+
+
+def test_a_customer_export_takes_the_customer_and_everyone_else_is_the_restaurant(
+    tmp_path: Path,
+) -> None:
+    out = tmp_path / "out"
+    results = import_exports(
+        [_customer_exports(tmp_path / "inbox")], out, salt=SALT, customer=["Tú"],
+        month_first=True,
+    )  # fmt: skip
+    assert len({result.chat_id for result in results}) == 2  # one transcript per restaurant
+    roles = {
+        path.name: [line["role"] for line in json.loads(path.read_text())["lines"]]
+        for path in (out / "masked").glob("*.json")
+    }
+    assert sorted(roles.values()) == [
+        ["customer", "restaurant"],
+        ["restaurant", "customer", "restaurant"],
+    ]
+    everything = "".join(path.read_text(encoding="utf-8") for path in (out / "masked").iterdir())
+    assert "555 0101" not in everything and "45-10" not in everything
+
+
+def test_a_customer_export_imported_twice_lands_in_the_same_transcripts(tmp_path: Path) -> None:
+    inbox, out = _customer_exports(tmp_path / "inbox"), tmp_path / "out"
+    first = import_exports([inbox], out, salt=SALT, customer=["Tú"], month_first=True)
+    again = import_exports([inbox], out, salt=SALT, customer=["Tú"], month_first=True)
+    assert [r.chat_id for r in first] == [r.chat_id for r in again]
+    assert [r.added for r in again] == [0, 0]
+
+
+def test_the_customer_and_the_restaurant_cannot_both_be_named(tmp_path: Path) -> None:
+    with pytest.raises(ChatImportError, match="--customer or --restaurant, not both"):
+        import_exports(
+            [_customer_exports(tmp_path / "inbox")], tmp_path / "out", salt=SALT,
+            customer=["Tú"], restaurant=["Pizzería Demo"],
+        )  # fmt: skip
+
+
+def test_the_command_takes_the_customer(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setenv("PII_HASH_SALT", SALT)
+    inbox = _customer_exports(tmp_path / "inbox")
+    assert main(["chats", "import", str(inbox), "--customer", "Tú", "--month-first"]) == 0
+    assert len(list((tmp_path / "data" / "private" / "chats" / "masked").iterdir())) == 2
