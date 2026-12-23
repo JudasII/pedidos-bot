@@ -28,6 +28,7 @@ from pedidos_bot.engine.actions import (
     RemoveItem,
     SetAddress,
     SetFulfillment,
+    SetName,
     SetPayment,
     UpdateItem,
 )
@@ -48,7 +49,7 @@ from pedidos_bot.engine.templates import Msg
 MAX_MISUNDERSTOOD = 2
 """Consecutive turns without understanding before a person takes over."""
 
-_SLOT_ACTIONS = (SetFulfillment, SetAddress, SetPayment)
+_SLOT_ACTIONS = (SetFulfillment, SetAddress, SetPayment, SetName)
 _OPEN_QUESTIONS = (Step.ITEMS, Step.ANYTHING_ELSE)
 """Questions that only ask what the customer wants: an invitation to order can replace them."""
 _AMOUNT = re.compile(r"(?:(?:pago )?con |un billete de |de )?\$?\s*(\d[\d.,]*)\s*(mil|k)?")
@@ -350,6 +351,8 @@ class Turn:
                 self._set_address(action)
             case SetPayment():
                 self._set_payment(action)
+            case SetName():
+                self._set_cart(carts.set_customer_name(self._cart, action.name))
             case AskQuestion():
                 self._answer_question(action)
             case Greeting():
@@ -587,8 +590,18 @@ class Turn:
                     self._note(Msg.TOTAL_SO_FAR, total=total)
                 else:
                     self._note(Msg.TOTAL_EMPTY)
+            case "payment":
+                self._answer_how_to_pay()
             case _:
                 self._note(Msg.QUESTION_UNKNOWN)
+
+    def _answer_how_to_pay(self) -> None:
+        payment = self._cart.payment
+        method = self._config.payment_method(payment.method_id) if payment else None
+        if method is not None and method.instructions:
+            self._notes.append(method.instructions)
+        else:
+            self._note(Msg.QUESTION_UNKNOWN)
 
     def _answer_price(self, text: str) -> None:
         candidates = self._resolver.resolve_product(text).candidates

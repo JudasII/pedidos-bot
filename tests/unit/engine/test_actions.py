@@ -21,6 +21,7 @@ ACTION_TYPES = {
     "set_fulfillment",
     "set_address",
     "set_payment",
+    "set_name",
     "confirm",
     "deny",
     "cancel_order",

@@ -101,9 +101,9 @@ def is_cancel(text: str) -> bool:
 
 
 def is_command(text: str) -> bool:
-    """A yes, a no, cancelling or asking for a person: never an answer like a name."""
+    """A yes, a no, cancelling, a person, how to get the order: never an answer like a name."""
     key = _key(text)
-    return is_confirm(text) or key in _DENY | _CANCEL | _HUMAN
+    return is_confirm(text) or key in _DENY | _CANCEL | _HUMAN | _DELIVERY | _PICKUP
 
 
 def detect(message: InboundMessage, resolver: MenuResolver) -> tuple[Action, ...] | None:

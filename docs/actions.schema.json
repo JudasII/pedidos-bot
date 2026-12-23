@@ -76,6 +76,7 @@
             "hours",
             "price",
             "total",
+            "payment",
             "other"
           ],
           "title": "Topic",
@@ -265,6 +266,29 @@
       "title": "SetFulfillment",
       "type": "object"
     },
+    "SetName": {
+      "additionalProperties": false,
+      "description": "Who the order is for.",
+      "properties": {
+        "type": {
+          "const": "set_name",
+          "default": "set_name",
+          "title": "Type",
+          "type": "string"
+        },
+        "name": {
+          "minLength": 1,
+          "title": "Name",
+          "type": "string"
+        }
+      },
+      "required": [
+        "type",
+        "name"
+      ],
+      "title": "SetName",
+      "type": "object"
+    },
     "SetPayment": {
       "additionalProperties": false,
       "properties": {
@@ -389,6 +413,7 @@
             "remove_item": "#/$defs/RemoveItem",
             "set_address": "#/$defs/SetAddress",
             "set_fulfillment": "#/$defs/SetFulfillment",
+            "set_name": "#/$defs/SetName",
             "set_payment": "#/$defs/SetPayment",
             "unknown": "#/$defs/Unknown",
             "update_item": "#/$defs/UpdateItem"
@@ -413,6 +438,9 @@
           },
           {
             "$ref": "#/$defs/SetPayment"
+          },
+          {
+            "$ref": "#/$defs/SetName"
           },
           {
             "$ref": "#/$defs/Confirm"
