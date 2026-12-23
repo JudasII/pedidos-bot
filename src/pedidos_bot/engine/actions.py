@@ -58,6 +58,13 @@ class SetPayment(_Action):
     cash_change_for: int | None = Field(default=None, ge=0)
 
 
+class SetName(_Action):
+    """Who the order is for."""
+
+    type: Literal["set_name"] = "set_name"
+    name: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1)]
+
+
 class Confirm(_Action):
     type: Literal["confirm"] = "confirm"
 
@@ -82,7 +89,7 @@ class AskHuman(_Action):
 
 class AskQuestion(_Action):
     type: Literal["ask_question"] = "ask_question"
-    topic: Literal["menu", "hours", "price", "total", "other"] = "other"
+    topic: Literal["menu", "hours", "price", "total", "payment", "other"] = "other"
     product: str = ""
     """For `price`: the product, in the customer's words."""
 
@@ -102,6 +109,7 @@ Action = Annotated[
     | SetFulfillment
     | SetAddress
     | SetPayment
+    | SetName
     | Confirm
     | Deny
     | CancelOrder

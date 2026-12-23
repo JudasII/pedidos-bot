@@ -129,3 +129,9 @@ async def test_a_phone_in_the_reply_is_masked_too() -> None:
     chat = Chat(BURGER, ScriptedLLM([[AddItem(product="3001234567")]]))
     [log] = await _logs(chat, "3001234567")
     assert "3001234567" not in log["reply"]
+
+
+async def test_a_name_given_with_the_order_stays_out_of_the_log() -> None:
+    [log] = await _logs(Chat(MINIMAL), "un suizo\nA nombre de Ana Prueba")
+    assert log["actions"] == ("add_item", "set_name")
+    assert "Ana" not in str(log)

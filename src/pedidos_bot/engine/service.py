@@ -17,6 +17,7 @@ from pedidos_bot.domain.cart import CartLine, revalidate
 from pedidos_bot.domain.order import Order, OrderStatus
 from pedidos_bot.engine.actions import Action, SetAddress, Unknown
 from pedidos_bot.engine.conversation import Conversation, Handoff, ResumeOffer
+from pedidos_bot.engine.facts import read_facts
 from pedidos_bot.engine.lifecycle import Event, Lifecycle, LifecycleState
 from pedidos_bot.engine.nlu import Nlu
 from pedidos_bot.engine.policy import Step
@@ -485,14 +486,26 @@ class ConversationService:
             )
         inbound = _read_numbered_option(inbound, conversation)
         turn = Turn(conversation, self._config, self._resolver, self._responder)
+        facts: tuple[Action, ...] = ()
+        if inbound.kind is MessageKind.TEXT:
+            facts, rest = read_facts(inbound.content, self._resolver)
+            inbound = inbound.model_copy(update={"text": rest}) if facts else inbound
+        if facts and not inbound.content:
+            turn.apply(facts)
+            return self._finish(turn)
         if turn.answer_pending(inbound.content):
+            if facts:
+                turn.apply(facts)
             return self._finish(turn)
         shortcut = detect(inbound, self._resolver)
         if shortcut is not None:
-            turn.apply(shortcut)
+            turn.apply((*shortcut, *facts))
             return self._finish(turn)
         understanding = await self._nlu.interpret(inbound.content)
-        turn.apply(_with_address_fallback(understanding.actions, conversation, inbound.content))
+        actions = understanding.actions
+        if not any(isinstance(fact, SetAddress) for fact in facts):
+            actions = _with_address_fallback(actions, conversation, inbound.content)
+        turn.apply((*actions, *facts))
         return self._finish(turn, llm=True, usage=understanding.usage)
 
     @staticmethod
@@ -518,7 +531,7 @@ def _loggable(inbound: InboundMessage, conversation: Conversation, actions: tupl
     """The message, safe to log. Addresses have no fixed form, so a pattern isn't enough."""
     if conversation.asked is Step.ADDRESS or "set_address" in actions:
         return "[address]"
-    if conversation.asked is Step.NAME:
+    if conversation.asked is Step.NAME or "set_name" in actions:
         return "[name]"
     return mask_text(inbound.content)
 

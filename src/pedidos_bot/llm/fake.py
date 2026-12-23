@@ -54,15 +54,17 @@ class ScriptedLLM:
 
 _NUMBER_WORDS = {"un": 1, "una": 1, "uno": 1, "dos": 2, "tres": 3, "cuatro": 4, "cinco": 5}
 _QUANTITY = re.compile(r"^(\d+|un|una|uno|dos|tres|cuatro|cinco)\s+(.+)$")
-_SEGMENTS = re.compile(r",|\by\b")
+_SEGMENTS = re.compile(r"[,\n]|\by\b")
 _GREETING = re.compile(r"^(hola|buenas|buenos dias|buenas tardes|buenas noches)\b[\s!.]*")
 _ORDER_VERBS = re.compile(
-    r"^(?:(?:quiero|quisiera)(?:\s+pedir)?|me das|dame|regalame|me regalas|para mi)\s+"
+    r"^(?:(?:quiero|quisiera)(?:\s+pedir)?|me das|dame|regalame|me regalas|me mandas"
+    r"|mandame|me envias|enviame|para mi)\s+"
 )
 _REMOVE = re.compile(
     r"^(quita|quitale|quitame|saca|sacame|borra|elimina)\s+(?:(?:el|la|los|las)\s+)?"
 )
 _SET_QUANTITY = re.compile(r"^(?:mejor\s+)?(?:que sean|deja|dejalo en|cambia a)\s+(.+)$")
+_PLEASE = re.compile(r"\s*\b(?:porfa|porfis|por favor)\b\s*")
 _MODIFIER = re.compile(r"^(sin|con)\b")
 _REFUSAL = re.compile(r"^(no|nunca)\b")
 _VARIANT = re.compile(r"^(?:un|una|uno)\s+((?:sin|con)\b.+)$")
@@ -104,7 +106,7 @@ class RuleBasedLLM:
         if greeting:
             actions.append(Greeting())
             plain = plain[greeting.end() :]
-        for segment in (s.strip() for s in _SEGMENTS.split(plain)):
+        for segment in (_PLEASE.sub(" ", s).strip() for s in _SEGMENTS.split(plain)):
             if segment:
                 self._segment(segment, actions)
         return actions or [Unknown()]
