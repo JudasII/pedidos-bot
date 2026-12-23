@@ -350,7 +350,7 @@ def test_a_customer_export_takes_the_customer_and_everyone_else_is_the_restauran
     out = tmp_path / "out"
     results = import_exports(
         [_customer_exports(tmp_path / "inbox")], out, salt=SALT, customer=["Tú"],
-        month_first=True,
+        exporter="Ana Prueba", month_first=True,
     )  # fmt: skip
     assert len({result.chat_id for result in results}) == 2  # one transcript per restaurant
     roles = {
@@ -367,8 +367,10 @@ def test_a_customer_export_takes_the_customer_and_everyone_else_is_the_restauran
 
 def test_a_customer_export_imported_twice_lands_in_the_same_transcripts(tmp_path: Path) -> None:
     inbox, out = _customer_exports(tmp_path / "inbox"), tmp_path / "out"
-    first = import_exports([inbox], out, salt=SALT, customer=["Tú"], month_first=True)
-    again = import_exports([inbox], out, salt=SALT, customer=["Tú"], month_first=True)
+    first = import_exports([inbox], out, salt=SALT, customer=["Tú"], exporter="Ana Prueba",
+                           month_first=True)  # fmt: skip
+    again = import_exports([inbox], out, salt=SALT, customer=["Tú"], exporter="Ana Prueba",
+                           month_first=True)  # fmt: skip
     assert [r.chat_id for r in first] == [r.chat_id for r in again]
     assert [r.added for r in again] == [0, 0]
 
@@ -387,5 +389,67 @@ def test_the_command_takes_the_customer(
     monkeypatch.chdir(tmp_path)
     monkeypatch.setenv("PII_HASH_SALT", SALT)
     inbox = _customer_exports(tmp_path / "inbox")
-    assert main(["chats", "import", str(inbox), "--customer", "Tú", "--month-first"]) == 0
+    command = ["chats", "import", str(inbox), "--customer", "Tú", "--month-first"]
+    assert main(command) == 1
+    assert "--exporter" in capsys.readouterr().err
+    assert main([*command, "--exporter", "Ana Prueba"]) == 0
     assert len(list((tmp_path / "data" / "private" / "chats" / "masked").iterdir())) == 2
+
+
+def test_two_people_with_the_same_restaurant_get_a_transcript_each(tmp_path: Path) -> None:
+    out = tmp_path / "out"
+    for person in ("Ana Prueba", "Beto Prueba"):
+        inbox = _customer_exports(tmp_path / person)
+        import_exports([inbox], out, salt=SALT, customer=["Tú"], exporter=person, month_first=True)
+    assert len(list((out / "masked").iterdir())) == 4
+
+
+@pytest.mark.parametrize("customer", ["Tú", "You"])
+def test_an_unnamed_exporter_must_be_named(tmp_path: Path, customer: str) -> None:
+    with pytest.raises(ChatImportError, match="--exporter"):
+        import_exports([_customer_exports(tmp_path / "in")], tmp_path / "out", salt=SALT,
+                       customer=[customer])  # fmt: skip
+    assert not (tmp_path / "out").exists()
+
+
+def test_the_exporter_needs_the_customer(tmp_path: Path) -> None:
+    with pytest.raises(ChatImportError, match="--exporter goes with --customer"):
+        import_exports([_exports(tmp_path / "in")], tmp_path / "out", salt=SALT,
+                       exporter="Ana Prueba")  # fmt: skip
+
+
+def _masked(*said: str) -> list[str]:
+    rows = [f"12/11/26, 8:4{n} p. m. - Tú: {text}" for n, text in enumerate(said)]
+    rows.append("12/11/26, 8:59 p. m. - Local Demo: listo")
+    chat = parse("\n".join(rows))
+    lines = mask(chat, {"Local Demo"}, SALT, by_customer=True, exporter="Ana Sofía Prueba").lines
+    return [line.text for line in lines[:-1]]
+
+
+def test_the_exporter_is_masked_with_or_without_accents() -> None:
+    assert _masked("A nombre de Ana Sofia Prueba", "soy sofía") == [
+        "A nombre de [name] [name] [name]", "soy [name]",
+    ]  # fmt: skip
+
+
+@pytest.mark.parametrize(
+    ("said", "masked"),
+    [
+        ("Cra 7 # 45-10 B 150\nEdificio El Prado\nApt 301", "[address]\n[address]\n[address]"),
+        ("Cra 7 B # 45 a 10 urbanización la loma, frente al parque", "[address], [address]"),
+        ("Cra 7 # 45-10, te pago por transferencia", "[address], te pago por transferencia"),
+        ("647123456-01 ahorros", "[number] ahorros"),
+        ("12300007799 Ahorros", "[number] Ahorros"),
+        ("Total: $40.700, 2 combo 12 y 1 combo 3", "Total: $40.700, 2 combo 12 y 1 combo 3"),
+        ("estoy en 4.6097100, -74.0817500", "estoy en [location]"),
+        ("salsa bbq de la casa", "salsa bbq de la casa"),
+    ],
+)  # fmt: skip
+def test_what_locates_or_pays_someone_is_masked(said: str, masked: str) -> None:
+    assert _masked(said) == [masked]
+
+
+def test_a_name_given_once_is_masked_in_the_whole_chat() -> None:
+    assert _masked("Ahorros\nCarla Ejemplo", "Titular: Carla Ejemplo", "te atiende Dora hoy") == [
+        "Ahorros\n[name] [name]", "Titular: [name] [name]", "te atiende [name] hoy",
+    ]  # fmt: skip

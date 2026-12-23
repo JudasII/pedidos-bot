@@ -40,26 +40,32 @@ _ATTACHMENT = re.compile(
     re.IGNORECASE,
 )
 _OMITTED = re.compile(
-    r"^<?(?P<what>multimedia|media|audio|imagen|image|video|sticker|gif|documento|document"
-    r"|tarjeta de contacto|contact card) (?:omitid[oa]|omitted)>?$",
+    r"^<?(?P<what>multimedia|media|audio|mensaje de voz|voice message|imagen|image|video|sticker"
+    r"|gif|documento|document|tarjeta de contacto|contact card) (?:omitid[oa]|omitted)>?$",
     re.IGNORECASE,
 )
 _OMITTED_KINDS: dict[str, Kind] = {
-    "multimedia": "media", "media": "media", "audio": "audio", "imagen": "image",
+    "multimedia": "media", "media": "media", "audio": "audio", "mensaje de voz": "audio",
+    "voice message": "audio", "imagen": "image",
     "image": "image", "video": "video", "gif": "video", "sticker": "sticker",
     "documento": "document", "document": "document", "tarjeta de contacto": "contact",
     "contact card": "contact",
 }  # fmt: skip
+_CAPTIONED = re.compile(r"^(<[^>]+>)\s+(\S.*)$")
+"""Media with something written under it: "<imagen omitida> text"."""
+_UNREADABLE = re.compile(r"^(?:<mensaje de \w+>|[A-Za-z0-9+/]{200,}=*)$", re.IGNORECASE)
+"""What an exporter leaves for messages it can't write as text: a label, or a base64 preview."""
+_CONTACT_CARD = "Contacto: BEGIN:VCARD"
 _EXTENSIONS: dict[str, Kind] = {
     "opus": "audio", "ogg": "audio", "m4a": "audio", "mp3": "audio", "aac": "audio",
     "jpg": "image", "jpeg": "image", "png": "image", "webp": "sticker", "mp4": "video",
     "mov": "video", "3gp": "video", "vcf": "contact",
 }  # fmt: skip
 _LOCATION = re.compile(
-    r"^(?:(?:ubicación|location):.*|https?://(?:maps\.google\.com|maps\.app\.goo\.gl)\S*)$",
+    r"^(?:(?:[a-z0-9+/]{200,}=*: )?(?:ubicación|location):.*|https?://(?:maps\.google\.com|maps\.app\.goo\.gl)\S*)$",
     re.IGNORECASE,
 )
-"""A shared location. A link inside a sentence is still text."""
+"""A shared location, maybe after its base64 preview. A link inside a sentence is still text."""
 _DELETED = re.compile(
     r"^(?:se eliminó este mensaje|eliminaste este mensaje|this message was deleted"
     r"|you deleted this message)\.?$",
@@ -73,7 +79,7 @@ class ChatMessage(FrozenModel):
     sender: str
     kind: Kind = "text"
     text: str = ""
-    """Empty for anything that isn't text: file names and links are dropped."""
+    """What was written, or the caption of media. File names and links are dropped."""
 
 
 @dataclass
@@ -98,7 +104,7 @@ def parse(export: str, *, month_first: bool = False) -> ParsedChat:
         if header is None:
             if open_message:
                 last = chat.messages[-1]
-                if last.kind == "text":
+                if last.kind == "text" or last.text:
                     joined = f"{last.text}\n{line}"
                     chat.messages[-1] = last.model_copy(update={"text": joined})
             elif line and not chat.messages and not chat.notices:
@@ -109,8 +115,7 @@ def parse(export: str, *, month_first: bool = False) -> ParsedChat:
             chat.notices += 1
             open_message = False
             continue
-        kind = _kind(body)
-        text = body if kind == "text" else ""
+        kind, text = _content(body)
         chat.messages.append(
             ChatMessage(at=_when(header, month_first), sender=sender, kind=kind, text=text)
         )
@@ -128,6 +133,14 @@ def _when(header: re.Match[str], month_first: bool) -> datetime:
     return datetime(full_year, int(month), int(day), hours, int(minute))
 
 
+def _content(body: str) -> tuple[Kind, str]:
+    captioned = _CAPTIONED.match(body)
+    if captioned and (kind := _kind(captioned.group(1))) != "text":
+        return kind, captioned.group(2)
+    kind = _kind(body)
+    return kind, body if kind == "text" else ""
+
+
 def _kind(body: str) -> Kind:
     attachment = _ATTACHMENT.match(body)
     if attachment:
@@ -138,6 +151,10 @@ def _kind(body: str) -> Kind:
         return _OMITTED_KINDS[omitted.group("what").lower()]
     if _LOCATION.match(body):
         return "location"
+    if body.startswith(_CONTACT_CARD):
+        return "contact"
+    if _UNREADABLE.match(body):
+        return "media"
     if _DELETED.match(body):
         return "deleted"
     return "text"
