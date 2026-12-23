@@ -131,3 +131,34 @@ def test_every_notice_is_counted() -> None:
 )
 def test_an_attachment_is_known_by_its_last_extension(file: str, kind: str) -> None:
     assert parse(f"12/11/26, 8:45 p. m. - Ana Demo: {file}").messages[0].kind == kind
+
+
+@pytest.mark.parametrize(
+    ("body", "kind", "text"),
+    [
+        ("<mensaje de voz omitido>", "audio", ""),
+        ("<voice message omitted>", "audio", ""),
+        ("<imagen omitida> A nombre de Ana", "image", "A nombre de Ana"),
+        ("<Mensaje de album>", "media", ""),
+        ("<Mensaje de interactive>", "media", ""),
+        ("/9j/4AAQSkZJRg" + "AbC1+/" * 40, "media", ""),  # a preview pasted as base64
+        ("/9j/" + "AbC1+/" * 40 + "=: Ubicación: 4.6, -74.1 - https://x.co/a", "location", ""),
+        ("Contacto: BEGIN:VCARD", "contact", ""),
+        ("una <imagen omitida> rara", "text", "una <imagen omitida> rara"),
+    ],
+)
+def test_media_never_passes_for_something_the_customer_wrote(
+    body: str, kind: str, text: str
+) -> None:
+    [message] = parse(f"[2/14/26, 7:10:05 PM] Ana Demo: {body}\n", month_first=True).messages
+    assert (message.kind, message.text) == (kind, text)
+
+
+def test_a_caption_can_span_lines_but_a_contact_card_is_dropped_whole() -> None:
+    export = (
+        "[2/14/26, 7:10:05 PM] Ana Demo: <imagen omitida> Nombre: LOCAL\n\nenvía el pantallazo\n"
+        "[2/14/26, 7:11:05 PM] Ana Demo: Contacto: BEGIN:VCARD\nFN:Ana Demo\nEND:VCARD\n"
+    )
+    photo, card = parse(export, month_first=True).messages
+    assert photo.text == "Nombre: LOCAL\n\nenvía el pantallazo"
+    assert (card.kind, card.text) == ("contact", "")

@@ -12,9 +12,10 @@ Exports of the same chat (a snapshot today, another next week) land in the same 
 They are joined in order and nothing is ever dropped: a message present in both appears
 once, and one that differs between them (deleted or edited meanwhile) is kept both ways.
 
-Masking is best effort. It removes what has a shape (phones, street addresses, emails,
-links) and the names of the people in the chat. It can't know a name someone mentions, or
-an address given as "next to the bakery". So masked transcripts stay private too: nothing
+Masking is best effort. It removes what has a shape (phones, addresses, account numbers,
+emails, links), the names of the people in the chat, and names introduced as such ("a
+nombre de..."). It can't know a name someone just mentions, or an address given as "next
+to the bakery". So masked transcripts stay private too: nothing
 derived from them goes into the repository without a person rewriting it.
 """
 
@@ -23,6 +24,7 @@ from __future__ import annotations
 import hashlib
 import re
 import shutil
+import unicodedata
 import zipfile
 from collections import Counter
 from collections.abc import Iterable
@@ -40,6 +42,26 @@ RESTAURANT = "restaurant"
 CUSTOMER = "customer"
 _EMAIL = re.compile(r"\b[\w.+-]+@[\w-]+(?:\.[\w-]+)+\b")
 _LINK = re.compile(r"\b(?:https?://|www\.)\S+", re.IGNORECASE)
+_ACCOUNT = re.compile(r"(?<![\d.,$])\d(?:[ -]?\d){8,}(?![\d.,]\d)")
+"""Nine digits or more: bank accounts and transfer keys. Prices never get that long."""
+_COORDINATES = re.compile(r"-?\d{1,2}\.\d{3,},\s*-?\d{1,3}\.\d{3,}")
+_ADDRESS_NUMBER = re.compile(
+    r"\[address\](?:[ \t]*(?:#|-|[a-z]\b|\d+\b))*[ \t]*\d+\b", re.IGNORECASE
+)
+"""The rest of a street number ("# 45 a 10") that the street pattern leaves behind."""
+_BUILDING = re.compile(
+    r"(?:\[address\][ \t]*)?\b(?:edificio|urbanizaci[oó]n|conjunto|apto?|apartamento|torre|bloque"
+    r"|frente (?:al?|a la))\b[^\n,]*",
+    re.IGNORECASE,
+)
+_INTRODUCED = re.compile(
+    r"\b(?i:a nombre de|titular:?|te atiende)[ \t]+"
+    r"([A-ZÁÉÍÓÚÑ][^\W\d_]+(?:[ \t]+[A-ZÁÉÍÓÚÑ][^\W\d_]+)*)"
+)
+"""A name someone gives for an order or an account."""
+_UNNAMED = {"tú", "you"}
+"""How WhatsApp writes whoever exported the chat: the same word for everyone."""
+_ACCENTS = {"a": "[aá]", "e": "[eé]", "i": "[ií]", "o": "[oó]", "u": "[uúü]", "n": "[nñ]"}
 _MIN_NAME_PART = 3
 """Shorter parts of a name ("de", "la") are ordinary words."""
 
@@ -84,25 +106,31 @@ def mask(
     export: str = "",
     *,
     by_customer: bool = False,
+    exporter: str = "",
 ) -> Transcript:
     """Replace who wrote with a role, and what identifies a customer with a placeholder.
 
     The restaurant's own name stays in the text: it is often a word of the menu.
     The chat is named by its customers, or by its restaurant side when a customer exported
-    it (`by_customer`); `export` names it when that side never wrote.
+    it (`by_customer`), plus the `exporter`, whose name the export itself doesn't give.
+    `export` names it when that side never wrote.
     """
     staff = set(restaurant)
     customers = sorted(chat.senders - staff)
     roles = {name: RESTAURANT for name in staff}
     for position, name in enumerate(customers, 1):
         roles[name] = CUSTOMER if position == 1 else f"{CUSTOMER}_{position}"
-    parts = {part for name in customers for part in re.findall(r"[^\W\d_]+", name)}
+    introduced = [name for m in chat.messages for name in _INTRODUCED.findall(m.text)]
+    people = [*customers, exporter, *introduced]
+    parts = {part.lower() for name in people for part in re.findall(r"[^\W\d_]+", name)}
     long_parts = sorted((p for p in parts if len(p) >= _MIN_NAME_PART), key=len, reverse=True)
-    names = re.compile(rf"\b(?:{'|'.join(map(re.escape, long_parts))})\b", re.IGNORECASE)
+    names = re.compile(rf"\b(?:{'|'.join(map(_any_accent, long_parts))})\b", re.IGNORECASE)
 
     def clean(text: str) -> str:
         text = _EMAIL.sub("[email]", _LINK.sub("[link]", text))
-        text = mask_text(text)
+        text = _COORDINATES.sub("[location]", text)
+        text = _ADDRESS_NUMBER.sub("[address]", mask_text(text))
+        text = _ACCOUNT.sub("[number]", _BUILDING.sub("[address]", text))
         return names.sub("[name]", text) if long_parts else text
 
     lines = tuple(
@@ -110,7 +138,15 @@ def mask(
     )
     side = sorted(staff & chat.senders) if by_customer else customers
     identity = "|".join(side) or export
+    if exporter:
+        identity = f"{exporter}|{identity}"
     return Transcript(chat_id=hash_customer(identity, salt), lines=lines)
+
+
+def _any_accent(word: str) -> str:
+    """A pattern for `word` with or without accents: people drop them when they type."""
+    plain = "".join(c for c in unicodedata.normalize("NFD", word) if not unicodedata.combining(c))
+    return "".join(_ACCENTS.get(letter, re.escape(letter)) for letter in plain)
 
 
 def find_exports(paths: Iterable[Path]) -> list[Path]:
@@ -147,15 +183,24 @@ def import_exports(
     salt: str,
     restaurant: Iterable[str] = (),
     customer: Iterable[str] = (),
+    exporter: str = "",
     month_first: bool = False,
 ) -> list[Imported]:
     """Store each export under `out/raw` and write its masked transcript to `out/masked`.
 
-    Name the `customer` when a customer exported their own chats with restaurants.
+    Name the `customer` when a customer exported their own chats with restaurants, and the
+    `exporter` when the chats only call them "Tú".
     """
     restaurant, customer = set(restaurant), set(customer)
     if restaurant and customer:
         raise ChatImportError("name the --customer or --restaurant, not both")
+    if exporter and not customer:
+        raise ChatImportError("--exporter goes with --customer")
+    if not exporter and any(name.lower() in _UNNAMED for name in customer):
+        raise ChatImportError(
+            "every phone calls its owner that: pass the owner's real name with --exporter, to "
+            "mask it and to keep their chats apart from other people's"
+        )
     exports = find_exports(paths)
     chats = [(path, parse(read_export(path), month_first=month_first)) for path in exports]
     if not customer:
@@ -170,7 +215,9 @@ def import_exports(
             results.append(Imported(path, None, stray_lines=chat.stray_lines))
             continue
         staff = chat.senders - customer if customer else restaurant
-        transcript = mask(chat, staff, salt, export=path.name, by_customer=bool(customer))
+        transcript = mask(
+            chat, staff, salt, export=path.name, by_customer=bool(customer), exporter=exporter
+        )
         target = masked / f"{transcript.chat_id}.json"
         known: tuple[Line, ...] = ()
         if target.exists():
